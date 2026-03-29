@@ -3,6 +3,11 @@ import { createApFreeWifidogPluginConfigSchema, resolveApFreeWifidogConfig } fro
 import { ApFreeWifidogBridge } from "./src/manager.js";
 import { createApFreeWifidogTools } from "./src/tool.js";
 
+// Global singleton keyed by Symbol.for so the bridge instance survives jiti
+// module re-evaluation across separate plugin registry loads.
+const BRIDGE_KEY = Symbol.for("openclaw.apfree-wifidog.bridge");
+const _g = globalThis as typeof globalThis & { [BRIDGE_KEY]?: ApFreeWifidogBridge };
+
 const plugin = {
   id: "apfree-wifidog",
   name: "ApFree WiFiDog",
@@ -30,10 +35,13 @@ const plugin = {
   })(),
   register(api: OpenClawPluginApi) {
     const config = resolveApFreeWifidogConfig(api.pluginConfig);
-    const bridge = new ApFreeWifidogBridge({
-      config,
-      logger: api.logger,
-    });
+    if (!_g[BRIDGE_KEY]) {
+      _g[BRIDGE_KEY] = new ApFreeWifidogBridge({
+        config,
+        logger: api.logger,
+      });
+    }
+    const bridge = _g[BRIDGE_KEY];
 
     const service: OpenClawPluginService = {
       id: "apfree-wifidog-bridge",
