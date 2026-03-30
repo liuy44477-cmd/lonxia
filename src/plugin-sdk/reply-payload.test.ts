@@ -10,6 +10,7 @@ import {
   resolveOutboundMediaUrls,
   resolveSendableOutboundReplyParts,
   resolveTextChunksWithFallback,
+  resolveToolDeliveryPayload,
   sendMediaWithLeadingCaption,
   sendPayloadWithChunkedTextAndMedia,
 } from "./reply-payload.js";
@@ -231,6 +232,42 @@ describe("resolveSendableOutboundReplyParts", () => {
       hasMedia: false,
       hasContent: true,
     });
+  });
+});
+
+describe("resolveToolDeliveryPayload", () => {
+  it("returns media-only payloads for MEDIA directives", () => {
+    expect(resolveToolDeliveryPayload({ text: "MEDIA:/tmp/out.mp3" })).toEqual({
+      text: undefined,
+      mediaUrls: ["/tmp/out.mp3"],
+      mediaUrl: "/tmp/out.mp3",
+    });
+  });
+
+  it("trims and deduplicates media URLs from payload fields", () => {
+    expect(
+      resolveToolDeliveryPayload({
+        text: "No direct text",
+        mediaUrl: "   https://example.com/voice.ogg  ",
+        mediaUrls: [
+          "https://example.com/voice.ogg",
+          "  https://example.com/voice.ogg  ",
+          "https://example.com/image.png ",
+        ],
+      }),
+    ).toEqual({
+      text: undefined,
+      mediaUrls: ["https://example.com/voice.ogg", "https://example.com/image.png"],
+      mediaUrl: "https://example.com/voice.ogg",
+    });
+  });
+
+  it("returns null for payloads with no media and no allowed text", () => {
+    expect(resolveToolDeliveryPayload({ text: "   " })).toBeNull();
+  });
+
+  it("returns null for whitespace-only media URLs", () => {
+    expect(resolveToolDeliveryPayload({ text: "", mediaUrl: "   " })).toBeNull();
   });
 });
 
