@@ -1030,12 +1030,14 @@ export const sessionsHandlers: GatewayRequestHandlers = {
             return true;
           });
           if (cleared) {
-            await performGatewaySessionReset({
+            const resetResult = await performGatewaySessionReset({
               key: canonicalKey,
               reason,
               commandSource: "gateway:sessions.reset:deferred",
             });
-            emitSessionsChanged(context, { sessionKey: canonicalKey, reason });
+            if (resetResult.ok) {
+              emitSessionsChanged(context, { sessionKey: canonicalKey, reason });
+            }
           }
         });
         respond(

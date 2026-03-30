@@ -207,6 +207,34 @@ describe("recoverPendingActions", () => {
     );
   });
 
+  it("does not count reset as recovered when performGatewaySessionReset returns ok:false", async () => {
+    mocks.loadCombinedSessionStoreForGateway.mockReturnValue({
+      store: {
+        "agent:main:main": {
+          sessionId: "s1",
+          pendingAction: { type: "reset", scheduledAt: Date.now() - 5_000 },
+        },
+      },
+    });
+    mocks.performGatewaySessionReset.mockResolvedValue({
+      ok: false,
+      error: { code: "UNAVAILABLE", message: "Session still active" },
+    } as never);
+    const log = createLog();
+    await recoverPendingActions({ log });
+
+    expect(mocks.performGatewaySessionReset).toHaveBeenCalledTimes(1);
+    // Should NOT count as recovered
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringContaining("1 found, 0 recovered, 0 cleared"),
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining("reset returned error for agent:main:main: Session still active"),
+    );
+    // pendingAction should still be cleared
+    expect(mocks.updateSessionStore).toHaveBeenCalled();
+  });
+
   it("handles multiple sessions with mixed pending states", async () => {
     mocks.loadCombinedSessionStoreForGateway.mockReturnValue({
       store: {

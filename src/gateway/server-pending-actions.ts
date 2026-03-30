@@ -71,12 +71,18 @@ export async function recoverPendingActions(params: {
 
       try {
         if (type === "reset") {
-          await performGatewaySessionReset({
+          const resetResult = await performGatewaySessionReset({
             key,
             reason: "reset",
             commandSource: "gateway:pending-action-recovery",
           });
-          recovered++;
+          if (resetResult.ok) {
+            recovered++;
+          } else {
+            log.warn(
+              `pending-actions: reset returned error for ${key}: ${resetResult.error?.message ?? "unknown"}`,
+            );
+          }
         } else if (type === "compact") {
           const agentId = resolveAgentIdFromSessionKey(key) ?? resolveDefaultAgentId(cfg);
           const target = resolveGatewaySessionStoreTarget({ cfg, key });
