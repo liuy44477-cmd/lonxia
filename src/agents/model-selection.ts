@@ -303,7 +303,7 @@ export function buildModelAliasIndex(params: {
     const existing_alias = byAlias.get(aliasKey);
     if (existing_alias) {
       getLog().warn(
-        `Alias "${alias}" (normalized: "${aliasKey}") conflicts with existing alias "${existing_alias.alias}" — overwriting. ` +
+        `Alias "${sanitizeForLog(alias)}" (normalized: "${sanitizeForLog(aliasKey)}") conflicts with existing alias "${sanitizeForLog(existing_alias.alias)}" — overwriting. ` +
           `Consider using distinct alias names to avoid ambiguity.`,
       );
     }
@@ -676,6 +676,27 @@ export function resolveAllowedModelRef(params: {
     defaultProvider: params.defaultProvider,
     defaultModel: params.defaultModel,
   });
+
+  // When the input was resolved via a fuzzy alias match (e.g. "my_model" normalized
+  // to "my-model"), check whether the raw input also matches an allowlisted model ID
+  // directly. Prefer the direct model ID match to avoid routing regressions where a
+  // fuzzy alias accidentally shadows an exact allowlist entry like "anthropic/my_model".
+  if (resolved.alias && !trimmed.includes("/")) {
+    const directRef = parseModelRef(trimmed, params.defaultProvider);
+    if (directRef) {
+      const directStatus = getModelRefStatus({
+        cfg: params.cfg,
+        catalog: params.catalog,
+        ref: directRef,
+        defaultProvider: params.defaultProvider,
+        defaultModel: params.defaultModel,
+      });
+      if (directStatus.allowed) {
+        return { ref: directRef, key: directStatus.key };
+      }
+    }
+  }
+
   if (!status.allowed) {
     // When the input had no provider prefix and was not resolved via alias,
     // try inferring the provider from the configured model allowlist.

@@ -701,6 +701,46 @@ describe("model-selection", () => {
       });
     });
 
+    it("prefers exact allowlist model over fuzzy alias match", () => {
+      // allowlist has "anthropic/my_model" (exact model ID with underscore)
+      // and alias "my-model" points to "openai/gpt-4o".
+      // Input "my_model" normalizes to alias key "my-model" and fuzzy-matches
+      // the alias. But the alias target (openai/gpt-4o) is NOT in the allowlist,
+      // so it should fall back to direct parseModelRef which yields
+      // "anthropic/my_model" — which IS in the allowlist.
+      const cfg = {
+        agents: {
+          defaults: {
+            model: { primary: "anthropic/claude-sonnet-4-6" },
+            models: {
+              "anthropic/claude-sonnet-4-6": {},
+              "anthropic/my_model": {},
+              "openai/gpt-4o": { alias: "my-model" },
+            },
+          },
+        },
+      } as OpenClawConfig;
+
+      const result = resolveAllowedModelRef({
+        cfg,
+        catalog: [
+          { provider: "anthropic", id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+          { provider: "anthropic", id: "my_model", name: "My Model" },
+          { provider: "openai", id: "gpt-4o", name: "GPT 4o" },
+        ],
+        raw: "my_model",
+        defaultProvider: "anthropic",
+        defaultModel: "claude-sonnet-4-6",
+      });
+
+      // Should resolve to "anthropic/my_model" via direct model ref,
+      // not to "openai/gpt-4o" via the fuzzy alias "my-model".
+      expect(result).toEqual({
+        key: "anthropic/my_model",
+        ref: { provider: "anthropic", model: "my_model" },
+      });
+    });
+
     it("includes available aliases in error message when model is not allowed", () => {
       const cfg = {
         agents: {
