@@ -70,7 +70,10 @@ export type ModelAliasIndex = {
 };
 
 function normalizeAliasKey(value: string): string {
-  return value.trim().toLowerCase();
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
 }
 
 export function modelKey(provider: string, model: string) {
@@ -297,6 +300,25 @@ export function buildModelAliasIndex(params: {
       continue;
     }
     const aliasKey = normalizeAliasKey(alias);
+    const existingAlias = byAlias.get(aliasKey);
+    if (existingAlias) {
+      getLog().warn(
+        `Alias "${sanitizeForLog(alias)}" (normalized: "${sanitizeForLog(aliasKey)}") conflicts with existing alias "${sanitizeForLog(existingAlias.alias)}" — overwriting. ` +
+          `Consider using distinct alias names to avoid ambiguity.`,
+      );
+      // Remove the stale alias from the old model's byKey entry to keep
+      // byAlias and byKey consistent after the overwrite.
+      const oldKey = modelKey(existingAlias.ref.provider, existingAlias.ref.model);
+      const oldAliases = byKey.get(oldKey);
+      if (oldAliases) {
+        const filtered = oldAliases.filter((a) => a !== existingAlias.alias);
+        if (filtered.length > 0) {
+          byKey.set(oldKey, filtered);
+        } else {
+          byKey.delete(oldKey);
+        }
+      }
+    }
     byAlias.set(aliasKey, { alias, ref: parsed });
     const key = modelKey(parsed.provider, parsed.model);
     const existing = byKey.get(key) ?? [];
@@ -312,7 +334,7 @@ export function resolveModelRefFromString(params: {
   defaultProvider: string;
   aliasIndex?: ModelAliasIndex;
   allowPluginNormalization?: boolean;
-}): { ref: ModelRef; alias?: string } | null {
+}): { ref: ModelRef; alias?: string; fuzzy?: boolean } | null {
   const { model } = splitTrailingAuthProfile(params.raw);
   if (!model) {
     return null;
@@ -321,7 +343,11 @@ export function resolveModelRefFromString(params: {
     const aliasKey = normalizeAliasKey(model);
     const aliasMatch = params.aliasIndex?.byAlias.get(aliasKey);
     if (aliasMatch) {
-      return { ref: aliasMatch.ref, alias: aliasMatch.alias };
+      // Track whether this was a fuzzy match (normalization changed the key)
+      // so callers can decide whether to trust the alias or prefer a direct ref.
+      const exactKey = model.trim().toLowerCase();
+      const fuzzy = exactKey !== aliasKey;
+      return { ref: aliasMatch.ref, alias: aliasMatch.alias, fuzzy };
     }
   }
   const parsed = parseModelRef(model, params.defaultProvider, {
@@ -351,7 +377,25 @@ export function resolveConfiguredModelRef(params: {
       const aliasKey = normalizeAliasKey(trimmed);
       const aliasMatch = aliasIndex.byAlias.get(aliasKey);
       if (aliasMatch) {
-        return aliasMatch.ref;
+        const exactKey = trimmed.toLowerCase();
+        if (exactKey === aliasKey) {
+          // Exact alias match — trust it unconditionally.
+          return aliasMatch.ref;
+        }
+        // Fuzzy match (normalization changed the key, e.g. "my_model" → "my-model").
+        // If the raw input also looks like a real model ID in the allowlist
+        // (e.g. "anthropic/my_model" exists), treat it as a model ID and fall
+        // through to the providerless default. Otherwise it's a spaced/underscored
+        // alias (e.g. "gpt 5.4" meaning alias "gpt-5.4") — accept the match.
+        const rawModels = params.cfg.agents?.defaults?.models ?? {};
+        const looksLikeModelId = Object.keys(rawModels).some((k) => {
+          const parsed = parseModelRef(String(k), params.defaultProvider);
+          return parsed && parsed.model.toLowerCase() === exactKey;
+        });
+        if (!looksLikeModelId) {
+          return aliasMatch.ref;
+        }
+        // Fall through — treat the input as a providerless model ID.
       }
 
       // Default to anthropic if no provider is specified, but warn as this is deprecated.
@@ -666,8 +710,62 @@ export function resolveAllowedModelRef(params: {
     defaultProvider: params.defaultProvider,
     defaultModel: params.defaultModel,
   });
+
+  // When the input was resolved via a fuzzy alias match (e.g. "my_model" normalized
+  // to "my-model"), check whether the raw input also matches an allowlisted model ID
+  // directly. Prefer the direct model ID match to avoid routing regressions where a
+  // fuzzy alias accidentally shadows an exact allowlist entry like "anthropic/my_model".
+  if (resolved.fuzzy && !trimmed.includes("/")) {
+    const directRef = parseModelRef(trimmed, params.defaultProvider);
+    if (directRef) {
+      const directStatus = getModelRefStatus({
+        cfg: params.cfg,
+        catalog: params.catalog,
+        ref: directRef,
+        defaultProvider: params.defaultProvider,
+        defaultModel: params.defaultModel,
+      });
+      if (directStatus.allowed) {
+        return { ref: directRef, key: directStatus.key };
+      }
+    }
+  }
+
   if (!status.allowed) {
-    return { error: `model not allowed: ${status.key}` };
+    // When the input had no provider prefix and was not resolved via alias,
+    // try inferring the provider from the configured model allowlist.
+    if (!resolved.alias && !trimmed.includes("/")) {
+      // Normalize the model string the same way alias keys are normalized
+      // so that "gpt 5.4" matches the configured "gpt-5.4" in the allowlist.
+      const normalizedModel = normalizeAliasKey(resolved.ref.model);
+      const inferred = inferUniqueProviderFromConfiguredModels({
+        cfg: params.cfg,
+        model: normalizedModel,
+      });
+      if (inferred && inferred !== resolved.ref.provider) {
+        const inferredRef = parseModelRef(`${inferred}/${normalizedModel}`, inferred);
+        if (inferredRef) {
+          const inferredStatus = getModelRefStatus({
+            cfg: params.cfg,
+            catalog: params.catalog,
+            ref: inferredRef,
+            defaultProvider: params.defaultProvider,
+            defaultModel: params.defaultModel,
+          });
+          if (inferredStatus.allowed) {
+            getLog().info(
+              `Inferred provider "${sanitizeForLog(inferred)}" for model "${sanitizeForLog(normalizedModel)}" from configured allowlist`,
+            );
+            return { ref: inferredRef, key: inferredStatus.key };
+          }
+        }
+      }
+    }
+
+    // Build a hint listing available aliases when present.
+    const aliases = [...aliasIndex.byAlias.values()].map((v) => v.alias);
+    const hint = aliases.length > 0 ? ` (available aliases: ${aliases.join(", ")})` : "";
+    return { error: `model not allowed: ${status.key}${hint}` };
   }
 
   return { ref: resolved.ref, key: status.key };
