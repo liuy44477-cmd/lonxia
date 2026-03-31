@@ -300,18 +300,18 @@ export function buildModelAliasIndex(params: {
       continue;
     }
     const aliasKey = normalizeAliasKey(alias);
-    const existing_alias = byAlias.get(aliasKey);
-    if (existing_alias) {
+    const existingAlias = byAlias.get(aliasKey);
+    if (existingAlias) {
       getLog().warn(
-        `Alias "${sanitizeForLog(alias)}" (normalized: "${sanitizeForLog(aliasKey)}") conflicts with existing alias "${sanitizeForLog(existing_alias.alias)}" — overwriting. ` +
+        `Alias "${sanitizeForLog(alias)}" (normalized: "${sanitizeForLog(aliasKey)}") conflicts with existing alias "${sanitizeForLog(existingAlias.alias)}" — overwriting. ` +
           `Consider using distinct alias names to avoid ambiguity.`,
       );
       // Remove the stale alias from the old model's byKey entry to keep
       // byAlias and byKey consistent after the overwrite.
-      const oldKey = modelKey(existing_alias.ref.provider, existing_alias.ref.model);
+      const oldKey = modelKey(existingAlias.ref.provider, existingAlias.ref.model);
       const oldAliases = byKey.get(oldKey);
       if (oldAliases) {
-        const filtered = oldAliases.filter((a) => a !== existing_alias.alias);
+        const filtered = oldAliases.filter((a) => a !== existingAlias.alias);
         if (filtered.length > 0) {
           byKey.set(oldKey, filtered);
         } else {
@@ -334,7 +334,7 @@ export function resolveModelRefFromString(params: {
   defaultProvider: string;
   aliasIndex?: ModelAliasIndex;
   allowPluginNormalization?: boolean;
-}): { ref: ModelRef; alias?: string } | null {
+}): { ref: ModelRef; alias?: string; fuzzy?: boolean } | null {
   const { model } = splitTrailingAuthProfile(params.raw);
   if (!model) {
     return null;
@@ -377,7 +377,7 @@ export function resolveConfiguredModelRef(params: {
       const aliasKey = normalizeAliasKey(trimmed);
       const aliasMatch = aliasIndex.byAlias.get(aliasKey);
       if (aliasMatch) {
-        const exactKey = trimmed.trim().toLowerCase();
+        const exactKey = trimmed.toLowerCase();
         if (exactKey === aliasKey) {
           // Exact alias match — trust it unconditionally.
           return aliasMatch.ref;
