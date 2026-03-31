@@ -990,7 +990,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
 
     // Deferred mode: persist the pending action and execute after the active run ends.
     if (p.deferred) {
-      const { entry, canonicalKey, storePath } = loadSessionEntry(key);
+      const { entry, canonicalKey, legacyKey, storePath } = loadSessionEntry(key);
       if (!entry?.sessionId) {
         respond(
           false,
@@ -1000,11 +1000,12 @@ export const sessionsHandlers: GatewayRequestHandlers = {
         return;
       }
       const sessionId = entry.sessionId;
+      const storeKey = legacyKey ?? canonicalKey;
 
       if (isEmbeddedPiRunActive(sessionId)) {
         // Persist flag so it survives gateway restarts.
         await updateSessionStore(storePath, (store) => {
-          const e = store[canonicalKey];
+          const e = store[storeKey];
           if (e) {
             e.pendingAction = { type: "reset", scheduledAt: Date.now() };
           }
@@ -1014,7 +1015,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
           if (!ended) {
             // Timed out — clear the stale flag so it doesn't linger in the store.
             await updateSessionStore(storePath, (store) => {
-              const e = store[canonicalKey];
+              const e = store[storeKey];
               if (e?.pendingAction?.type === "reset") {
                 delete e.pendingAction;
               }
@@ -1023,7 +1024,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
           }
           // Re-read store and verify the pending action is still ours.
           const cleared = await updateSessionStore(storePath, (store) => {
-            const e = store[canonicalKey];
+            const e = store[storeKey];
             if (!e?.pendingAction || e.pendingAction.type !== "reset") {
               return false;
             }
@@ -1304,7 +1305,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       return;
     }
 
-    const { entry, canonicalKey, storePath } = loadSessionEntry(key);
+    const { entry, canonicalKey, legacyKey, storePath } = loadSessionEntry(key);
     if (!entry?.sessionId) {
       respond(
         false,
@@ -1314,6 +1315,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       return;
     }
     const sessionId = entry.sessionId;
+    const storeKey = legacyKey ?? canonicalKey;
 
     const executeCompaction = async (instructions?: string) => {
       // Derive paths at execution time (not schedule time) so deferred compaction
@@ -1343,7 +1345,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
     // Deferred mode: persist the pending action and execute after the active run ends.
     if (p.deferred && isEmbeddedPiRunActive(sessionId)) {
       await updateSessionStore(storePath, (store) => {
-        const e = store[canonicalKey];
+        const e = store[storeKey];
         if (e) {
           e.pendingAction = {
             type: "compact",
@@ -1357,7 +1359,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
         if (!ended) {
           // Timed out — clear the stale flag so it doesn't linger in the store.
           await updateSessionStore(storePath, (store) => {
-            const e = store[canonicalKey];
+            const e = store[storeKey];
             if (e?.pendingAction?.type === "compact") {
               delete e.pendingAction;
             }
@@ -1365,7 +1367,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
           return;
         }
         const cleared = await updateSessionStore(storePath, (store) => {
-          const e = store[canonicalKey];
+          const e = store[storeKey];
           if (!e?.pendingAction || e.pendingAction.type !== "compact") {
             return null;
           }
