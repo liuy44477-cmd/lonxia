@@ -405,6 +405,42 @@ describe("model-selection", () => {
       expect(index.byAlias.has("gpt 5.4")).toBe(false);
       expect(index.byAlias.has("gpt_5.4")).toBe(false);
     });
+
+    it("warns when normalized alias keys collide", () => {
+      setLoggerOverride({ level: "silent", consoleLevel: "warn" });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const cfg: Partial<OpenClawConfig> = {
+          agents: {
+            defaults: {
+              models: {
+                "openai/gpt-4o": { alias: "my_model" },
+                "anthropic/claude-sonnet-4-6": { alias: "my-model" },
+              },
+            },
+          },
+        };
+
+        const index = buildModelAliasIndex({
+          cfg: cfg as OpenClawConfig,
+          defaultProvider: "anthropic",
+        });
+
+        // The last entry wins (my-model overwrites my_model since both normalize to "my-model")
+        expect(index.byAlias.get("my-model")?.ref).toEqual({
+          provider: "anthropic",
+          model: "claude-sonnet-4-6",
+        });
+        // A warning should have been emitted about the collision
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("conflicts with existing alias"),
+        );
+      } finally {
+        warnSpy.mockRestore();
+        setLoggerOverride(null);
+        resetLogger();
+      }
+    });
   });
 
   describe("buildAllowedModelSet", () => {
@@ -595,6 +631,66 @@ describe("model-selection", () => {
           { provider: "openai-codex", id: "gpt-5.4", name: "GPT 5.4" },
         ],
         raw: "gpt-5.4",
+        defaultProvider: "anthropic",
+        defaultModel: "claude-sonnet-4-6",
+      });
+
+      expect(result).toEqual({
+        key: "openai-codex/gpt-5.4",
+        ref: { provider: "openai-codex", model: "gpt-5.4" },
+      });
+    });
+
+    it("infers provider from allowlist with space-to-hyphen normalization", () => {
+      const cfg = {
+        agents: {
+          defaults: {
+            model: { primary: "anthropic/claude-sonnet-4-6" },
+            models: {
+              "anthropic/claude-sonnet-4-6": {},
+              "openai-codex/gpt-5.4": {},
+            },
+          },
+        },
+      } as OpenClawConfig;
+
+      const result = resolveAllowedModelRef({
+        cfg,
+        catalog: [
+          { provider: "anthropic", id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+          { provider: "openai-codex", id: "gpt-5.4", name: "GPT 5.4" },
+        ],
+        raw: "gpt 5.4",
+        defaultProvider: "anthropic",
+        defaultModel: "claude-sonnet-4-6",
+      });
+
+      expect(result).toEqual({
+        key: "openai-codex/gpt-5.4",
+        ref: { provider: "openai-codex", model: "gpt-5.4" },
+      });
+    });
+
+    it("infers provider from allowlist with underscore-to-hyphen normalization", () => {
+      const cfg = {
+        agents: {
+          defaults: {
+            model: { primary: "anthropic/claude-sonnet-4-6" },
+            models: {
+              "anthropic/claude-sonnet-4-6": {},
+              "openai-codex/gpt-5.4": {},
+            },
+          },
+        },
+      } as OpenClawConfig;
+
+      const result = resolveAllowedModelRef({
+        cfg,
+        catalog: [
+          { provider: "anthropic", id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+          { provider: "openai-codex", id: "gpt-5.4", name: "GPT 5.4" },
+        ],
+        raw: "gpt_5.4",
         defaultProvider: "anthropic",
         defaultModel: "claude-sonnet-4-6",
       });

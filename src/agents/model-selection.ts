@@ -300,6 +300,13 @@ export function buildModelAliasIndex(params: {
       continue;
     }
     const aliasKey = normalizeAliasKey(alias);
+    const existing_alias = byAlias.get(aliasKey);
+    if (existing_alias) {
+      getLog().warn(
+        `Alias "${alias}" (normalized: "${aliasKey}") conflicts with existing alias "${existing_alias.alias}" — overwriting. ` +
+          `Consider using distinct alias names to avoid ambiguity.`,
+      );
+    }
     byAlias.set(aliasKey, { alias, ref: parsed });
     const key = modelKey(parsed.provider, parsed.model);
     const existing = byKey.get(key) ?? [];
@@ -673,12 +680,15 @@ export function resolveAllowedModelRef(params: {
     // When the input had no provider prefix and was not resolved via alias,
     // try inferring the provider from the configured model allowlist.
     if (!resolved.alias && !trimmed.includes("/")) {
+      // Normalize the model string the same way alias keys are normalized
+      // so that "gpt 5.4" matches the configured "gpt-5.4" in the allowlist.
+      const normalizedModel = normalizeAliasKey(resolved.ref.model);
       const inferred = inferUniqueProviderFromConfiguredModels({
         cfg: params.cfg,
-        model: resolved.ref.model,
+        model: normalizedModel,
       });
       if (inferred && inferred !== resolved.ref.provider) {
-        const inferredRef = parseModelRef(`${inferred}/${resolved.ref.model}`, inferred);
+        const inferredRef = parseModelRef(`${inferred}/${normalizedModel}`, inferred);
         if (inferredRef) {
           const inferredStatus = getModelRefStatus({
             cfg: params.cfg,
@@ -689,7 +699,7 @@ export function resolveAllowedModelRef(params: {
           });
           if (inferredStatus.allowed) {
             getLog().info(
-              `Inferred provider "${sanitizeForLog(inferred)}" for model "${sanitizeForLog(resolved.ref.model)}" from configured allowlist`,
+              `Inferred provider "${sanitizeForLog(inferred)}" for model "${sanitizeForLog(normalizedModel)}" from configured allowlist`,
             );
             return { ref: inferredRef, key: inferredStatus.key };
           }
