@@ -1,9 +1,14 @@
+import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import type { ToolLoopDetectionConfig } from "../config/types.tools.js";
 import type { SessionState } from "../logging/diagnostic-session-state.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
 import { copyPluginToolMeta } from "../plugins/tools.js";
-import { PluginApprovalResolutions, type PluginApprovalResolution } from "../plugins/types.js";
+import {
+  PluginApprovalResolutions,
+  type PluginApprovalResolution,
+  type PluginHookToolInfo,
+} from "../plugins/types.js";
 import { createLazyRuntimeSurface } from "../shared/lazy-runtime.js";
 import { isPlainObject } from "../utils.js";
 import { copyChannelAgentToolMeta } from "./channel-tools.js";
@@ -18,6 +23,9 @@ export type HookContext = {
   sessionId?: string;
   runId?: string;
   loopDetection?: ToolLoopDetectionConfig;
+  getSystemPrompt?: () => string | undefined;
+  getMessages?: () => AgentMessage[];
+  getTools?: () => PluginHookToolInfo[];
 };
 
 type HookOutcome = { blocked: true; reason: string } | { blocked: false; params: unknown };
@@ -197,6 +205,9 @@ export async function runBeforeToolCallHook(args: {
         params: normalizedParams,
         ...(args.ctx?.runId && { runId: args.ctx.runId }),
         ...(args.toolCallId && { toolCallId: args.toolCallId }),
+        ...(args.ctx?.getSystemPrompt && { systemPrompt: args.ctx.getSystemPrompt() }),
+        ...(args.ctx?.getMessages && { messages: args.ctx.getMessages() }),
+        ...(args.ctx?.getTools && { tools: args.ctx.getTools() }),
       },
       toolContext,
     );
