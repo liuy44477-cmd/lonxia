@@ -968,6 +968,40 @@ describe("model-selection", () => {
       }
     });
 
+    it("does not reroute providerless model ID via fuzzy alias normalization", () => {
+      // model.primary = "my_model" should NOT fuzzy-match alias "my-model" → openai/gpt-4o.
+      // Instead it should fall through to the providerless default (anthropic/my_model).
+      setLoggerOverride({ level: "silent", consoleLevel: "warn" });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const cfg: Partial<OpenClawConfig> = {
+          agents: {
+            defaults: {
+              model: { primary: "my_model" },
+              models: {
+                "openai/gpt-4o": { alias: "my-model" },
+                "anthropic/my_model": {},
+              },
+            },
+          },
+        };
+
+        const result = resolveConfiguredModelRef({
+          cfg: cfg as OpenClawConfig,
+          defaultProvider: "anthropic",
+          defaultModel: "claude-opus-4-6",
+        });
+
+        // Should fall through to providerless handling → anthropic/my_model,
+        // NOT alias "my-model" → openai/gpt-4o.
+        expect(result).toEqual({ provider: "anthropic", model: "my_model" });
+      } finally {
+        warnSpy.mockRestore();
+        setLoggerOverride(null);
+        resetLogger();
+      }
+    });
+
     it("should use default provider/model if config is empty", () => {
       const cfg: Partial<OpenClawConfig> = {};
       const result = resolveConfiguredModelRef({

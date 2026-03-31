@@ -331,7 +331,11 @@ export function resolveModelRefFromString(params: {
     const aliasKey = normalizeAliasKey(model);
     const aliasMatch = params.aliasIndex?.byAlias.get(aliasKey);
     if (aliasMatch) {
-      return { ref: aliasMatch.ref, alias: aliasMatch.alias };
+      // Track whether this was a fuzzy match (normalization changed the key)
+      // so callers can decide whether to trust the alias or prefer a direct ref.
+      const exactKey = model.trim().toLowerCase();
+      const fuzzy = exactKey !== aliasKey;
+      return { ref: aliasMatch.ref, alias: aliasMatch.alias, fuzzy };
     }
   }
   const parsed = parseModelRef(model, params.defaultProvider, {
@@ -361,7 +365,16 @@ export function resolveConfiguredModelRef(params: {
       const aliasKey = normalizeAliasKey(trimmed);
       const aliasMatch = aliasIndex.byAlias.get(aliasKey);
       if (aliasMatch) {
-        return aliasMatch.ref;
+        // Only accept the alias if it was an exact (non-fuzzy) match.
+        // If normalizeAliasKey changed the input (e.g. "my_model" → "my-model"),
+        // the match is fuzzy and we must NOT silently reroute a providerless
+        // model ID to an unrelated alias target — fall through to the
+        // providerless default instead. (See PR #57966 review discussion.)
+        const exactKey = trimmed.trim().toLowerCase();
+        if (exactKey === aliasKey) {
+          return aliasMatch.ref;
+        }
+        // Fuzzy alias match — ignore it; fall through to providerless handling.
       }
 
       // Default to anthropic if no provider is specified, but warn as this is deprecated.
@@ -681,7 +694,7 @@ export function resolveAllowedModelRef(params: {
   // to "my-model"), check whether the raw input also matches an allowlisted model ID
   // directly. Prefer the direct model ID match to avoid routing regressions where a
   // fuzzy alias accidentally shadows an exact allowlist entry like "anthropic/my_model".
-  if (resolved.alias && !trimmed.includes("/")) {
+  if (resolved.fuzzy && !trimmed.includes("/")) {
     const directRef = parseModelRef(trimmed, params.defaultProvider);
     if (directRef) {
       const directStatus = getModelRefStatus({
