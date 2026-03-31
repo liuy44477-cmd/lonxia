@@ -27,6 +27,9 @@ import {
 /** Discard pendingAction entries older than 30 minutes (likely stale from a crash). */
 const MAX_AGE_MS = 30 * 60 * 1000;
 
+/** Captured at module load — used to skip actions scheduled after this process started. */
+const PROCESS_START_MS = Date.now() - process.uptime() * 1000;
+
 export async function recoverPendingActions(params: {
   log: { info: (msg: string) => void; warn: (msg: string) => void };
 }): Promise<void> {
@@ -61,6 +64,15 @@ export async function recoverPendingActions(params: {
           }
         });
         cleared++;
+        continue;
+      }
+
+      // Scheduled after this process started — belongs to a live deferred waiter, not a crash leftover.
+      if ((scheduledAt ?? 0) >= PROCESS_START_MS) {
+        log.info(
+          `pending-actions: skipping ${type} action on ${key} (scheduled after boot, has active waiter)`,
+        );
+        found--; // Don't count in summary — not a leftover.
         continue;
       }
 

@@ -195,6 +195,24 @@ describe("recoverPendingActions", () => {
     expect(mocks.updateSessionStore).toHaveBeenCalled();
   });
 
+  it("skips actions scheduled after process start (live deferred waiters)", async () => {
+    mocks.loadCombinedSessionStoreForGateway.mockReturnValue({
+      store: {
+        "agent:main:main": {
+          sessionId: "s1",
+          pendingAction: { type: "reset", scheduledAt: Date.now() + 1000 },
+        },
+      },
+    });
+    const log = createLog();
+    await recoverPendingActions({ log });
+
+    expect(mocks.performGatewaySessionReset).not.toHaveBeenCalled();
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringContaining("skipping reset action on agent:main:main"),
+    );
+  });
+
   it("clears stale actions without executing them", async () => {
     const staleTime = Date.now() - 45 * 60 * 1000; // 45 minutes ago (> 30 min threshold)
     mocks.loadCombinedSessionStoreForGateway.mockReturnValue({
@@ -222,7 +240,7 @@ describe("recoverPendingActions", () => {
       store: {
         "agent:main:main": {
           sessionId: "s1",
-          pendingAction: { type: "reset", scheduledAt: Date.now() - 5_000 },
+          pendingAction: { type: "reset", scheduledAt: Date.now() - 120_000 },
         },
       },
     });
@@ -242,7 +260,7 @@ describe("recoverPendingActions", () => {
       store: {
         "agent:main:main": {
           sessionId: "s1",
-          pendingAction: { type: "reset", scheduledAt: Date.now() - 5_000 },
+          pendingAction: { type: "reset", scheduledAt: Date.now() - 120_000 },
         },
       },
     });
