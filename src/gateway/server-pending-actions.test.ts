@@ -165,6 +165,36 @@ describe("recoverPendingActions", () => {
     );
   });
 
+  it("does not count compact as recovered when compactEmbeddedPiSession returns compacted:false", async () => {
+    mocks.loadCombinedSessionStoreForGateway.mockReturnValue({
+      store: {
+        "agent:einstein:main": {
+          sessionId: "s2",
+          pendingAction: {
+            type: "compact",
+            scheduledAt: Date.now() - 30_000,
+          },
+        },
+      },
+    });
+    mocks.compactEmbeddedPiSession.mockResolvedValue({
+      ok: true,
+      compacted: false,
+      result: undefined,
+    });
+    const log = createLog();
+    await recoverPendingActions({ log });
+
+    expect(mocks.compactEmbeddedPiSession).toHaveBeenCalledTimes(1);
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringContaining("1 found, 0 recovered, 0 cleared"),
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining("compaction returned non-compacted for agent:einstein:main"),
+    );
+    expect(mocks.updateSessionStore).toHaveBeenCalled();
+  });
+
   it("clears stale actions without executing them", async () => {
     const staleTime = Date.now() - 45 * 60 * 1000; // 45 minutes ago (> 30 min threshold)
     mocks.loadCombinedSessionStoreForGateway.mockReturnValue({

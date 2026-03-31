@@ -93,7 +93,7 @@ export async function recoverPendingActions(params: {
           );
           const workspaceDir = resolveAgentWorkspaceDir(cfg, agentId);
 
-          await compactEmbeddedPiSession({
+          const compactResult = await compactEmbeddedPiSession({
             sessionId: entry.sessionId,
             sessionKey: key,
             sessionFile,
@@ -103,7 +103,11 @@ export async function recoverPendingActions(params: {
             customInstructions: instructions,
             allowGatewaySubagentBinding: true,
           });
-          recovered++;
+          if (compactResult.compacted) {
+            recovered++;
+          } else {
+            log.warn(`pending-actions: compaction returned non-compacted for ${key}`);
+          }
         }
       } catch (err) {
         log.warn(`pending-actions: failed to recover ${type} on ${key}: ${String(err)}`);

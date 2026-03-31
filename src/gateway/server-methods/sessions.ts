@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { logVerbose } from "../../globals.js";
 import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../../agents/agent-scope.js";
 import { compactEmbeddedPiSession } from "../../agents/pi-embedded-runner/compact.js";
 import {
@@ -1039,6 +1040,8 @@ export const sessionsHandlers: GatewayRequestHandlers = {
               emitSessionsChanged(context, { sessionKey: canonicalKey, reason });
             }
           }
+        }).catch((err) => {
+          logVerbose(`sessions.reset:deferred: failed for ${canonicalKey}: ${String(err)}`);
         });
         respond(
           true,
@@ -1380,6 +1383,8 @@ export const sessionsHandlers: GatewayRequestHandlers = {
             });
           }
         }
+      }).catch((err) => {
+        logVerbose(`sessions.compact:deferred: failed for ${canonicalKey}: ${String(err)}`);
       });
       respond(
         true,
