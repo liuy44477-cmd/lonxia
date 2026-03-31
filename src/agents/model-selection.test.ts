@@ -441,6 +441,44 @@ describe("model-selection", () => {
         resetLogger();
       }
     });
+
+    it("keeps byKey consistent when normalized alias keys collide", () => {
+      setLoggerOverride({ level: "silent", consoleLevel: "warn" });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const cfg: Partial<OpenClawConfig> = {
+          agents: {
+            defaults: {
+              models: {
+                "openai/gpt-4o": { alias: "my_model" },
+                "anthropic/claude-sonnet-4-6": { alias: "my-model" },
+              },
+            },
+          },
+        };
+
+        const index = buildModelAliasIndex({
+          cfg: cfg as OpenClawConfig,
+          defaultProvider: "anthropic",
+        });
+
+        // byAlias: "my-model" → anthropic/claude-sonnet-4-6 (last wins)
+        expect(index.byAlias.get("my-model")?.ref).toEqual({
+          provider: "anthropic",
+          model: "claude-sonnet-4-6",
+        });
+        // byKey for the overwritten model should no longer contain the stale alias
+        const gpt4oAliases = index.byKey.get("openai/gpt-4o") ?? [];
+        expect(gpt4oAliases).not.toContain("my_model");
+        // byKey for the winner should contain its alias
+        const sonnetAliases = index.byKey.get("anthropic/claude-sonnet-4-6") ?? [];
+        expect(sonnetAliases).toContain("my-model");
+      } finally {
+        warnSpy.mockRestore();
+        setLoggerOverride(null);
+        resetLogger();
+      }
+    });
   });
 
   describe("buildAllowedModelSet", () => {
@@ -1000,6 +1038,30 @@ describe("model-selection", () => {
         setLoggerOverride(null);
         resetLogger();
       }
+    });
+
+    it("accepts spaced/underscored aliases in model.primary when input is not a model ID", () => {
+      // model.primary = "gpt 5.4" should normalize to "gpt-5.4" and match the alias,
+      // because "gpt 5.4" is NOT a model ID in the allowlist — it's a spaced alias.
+      const cfg: Partial<OpenClawConfig> = {
+        agents: {
+          defaults: {
+            model: { primary: "gpt 5.4" },
+            models: {
+              "openai-codex/gpt-5.4": { alias: "gpt-5.4" },
+            },
+          },
+        },
+      };
+
+      const result = resolveConfiguredModelRef({
+        cfg: cfg as OpenClawConfig,
+        defaultProvider: "anthropic",
+        defaultModel: "claude-opus-4-6",
+      });
+
+      // "gpt 5.4" normalizes to "gpt-5.4" alias → openai-codex/gpt-5.4.
+      expect(result).toEqual({ provider: "openai-codex", model: "gpt-5.4" });
     });
 
     it("should use default provider/model if config is empty", () => {

@@ -306,6 +306,18 @@ export function buildModelAliasIndex(params: {
         `Alias "${sanitizeForLog(alias)}" (normalized: "${sanitizeForLog(aliasKey)}") conflicts with existing alias "${sanitizeForLog(existing_alias.alias)}" — overwriting. ` +
           `Consider using distinct alias names to avoid ambiguity.`,
       );
+      // Remove the stale alias from the old model's byKey entry to keep
+      // byAlias and byKey consistent after the overwrite.
+      const oldKey = modelKey(existing_alias.ref.provider, existing_alias.ref.model);
+      const oldAliases = byKey.get(oldKey);
+      if (oldAliases) {
+        const filtered = oldAliases.filter((a) => a !== existing_alias.alias);
+        if (filtered.length > 0) {
+          byKey.set(oldKey, filtered);
+        } else {
+          byKey.delete(oldKey);
+        }
+      }
     }
     byAlias.set(aliasKey, { alias, ref: parsed });
     const key = modelKey(parsed.provider, parsed.model);
@@ -365,16 +377,25 @@ export function resolveConfiguredModelRef(params: {
       const aliasKey = normalizeAliasKey(trimmed);
       const aliasMatch = aliasIndex.byAlias.get(aliasKey);
       if (aliasMatch) {
-        // Only accept the alias if it was an exact (non-fuzzy) match.
-        // If normalizeAliasKey changed the input (e.g. "my_model" → "my-model"),
-        // the match is fuzzy and we must NOT silently reroute a providerless
-        // model ID to an unrelated alias target — fall through to the
-        // providerless default instead. (See PR #57966 review discussion.)
         const exactKey = trimmed.trim().toLowerCase();
         if (exactKey === aliasKey) {
+          // Exact alias match — trust it unconditionally.
           return aliasMatch.ref;
         }
-        // Fuzzy alias match — ignore it; fall through to providerless handling.
+        // Fuzzy match (normalization changed the key, e.g. "my_model" → "my-model").
+        // If the raw input also looks like a real model ID in the allowlist
+        // (e.g. "anthropic/my_model" exists), treat it as a model ID and fall
+        // through to the providerless default. Otherwise it's a spaced/underscored
+        // alias (e.g. "gpt 5.4" meaning alias "gpt-5.4") — accept the match.
+        const rawModels = params.cfg.agents?.defaults?.models ?? {};
+        const looksLikeModelId = Object.keys(rawModels).some((k) => {
+          const parsed = parseModelRef(String(k), params.defaultProvider);
+          return parsed && parsed.model.toLowerCase() === exactKey;
+        });
+        if (!looksLikeModelId) {
+          return aliasMatch.ref;
+        }
+        // Fall through — treat the input as a providerless model ID.
       }
 
       // Default to anthropic if no provider is specified, but warn as this is deprecated.
