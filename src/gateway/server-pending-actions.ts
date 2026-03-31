@@ -58,9 +58,11 @@ export async function recoverPendingActions(params: {
         );
         const target = resolveGatewaySessionStoreTarget({ cfg, key });
         await updateSessionStore(target.storePath, (store) => {
-          const e = store[key];
-          if (e?.pendingAction) {
-            delete e.pendingAction;
+          for (const sk of target.storeKeys) {
+            const e = store[sk];
+            if (e?.pendingAction) {
+              delete e.pendingAction;
+            }
           }
         });
         cleared++;
@@ -128,9 +130,11 @@ export async function recoverPendingActions(params: {
       // Clear the pendingAction regardless of success/failure
       const target = resolveGatewaySessionStoreTarget({ cfg, key });
       await updateSessionStore(target.storePath, (store) => {
-        const e = store[key];
-        if (e?.pendingAction) {
-          delete e.pendingAction;
+        for (const sk of target.storeKeys) {
+          const e = store[sk];
+          if (e?.pendingAction) {
+            delete e.pendingAction;
+          }
         }
       });
     }

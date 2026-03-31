@@ -26,8 +26,9 @@ const mocks = vi.hoisted(() => ({
     entry: {},
   })),
   loadCombinedSessionStoreForGateway: vi.fn(() => ({ store: {} })),
-  resolveGatewaySessionStoreTarget: vi.fn(() => ({
+  resolveGatewaySessionStoreTarget: vi.fn((params: { key: string }) => ({
     storePath: "/sessions/store.json",
+    storeKeys: [params.key],
   })),
 }));
 
@@ -88,9 +89,10 @@ describe("recoverPendingActions", () => {
       key: "agent:main:main",
       entry: {},
     });
-    mocks.resolveGatewaySessionStoreTarget.mockReturnValue({
+    mocks.resolveGatewaySessionStoreTarget.mockImplementation((params: { key: string }) => ({
       storePath: "/sessions/store.json",
-    });
+      storeKeys: [params.key],
+    }));
   });
 
   it("does nothing when no sessions have pendingAction", async () => {
