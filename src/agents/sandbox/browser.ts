@@ -1,4 +1,3 @@
-import type { SandboxBrowserContext, SandboxConfig } from "./types.js";
 import { startBrowserBridgeServer, stopBrowserBridgeServer } from "../../browser/bridge-server.js";
 import { type ResolvedBrowserConfig, resolveProfile } from "../../browser/config.js";
 import {
@@ -12,11 +11,14 @@ import {
   buildSandboxCreateArgs,
   dockerContainerState,
   execDocker,
+  readContainerLabel,
   readDockerPort,
 } from "./docker.js";
+import { buildManagedBindMount, SANDBOX_MOUNT_FORMAT_VERSION } from "./mounts.js";
 import { updateBrowserRegistry } from "./registry.js";
 import { slugifySessionKey } from "./shared.js";
 import { isToolAllowed } from "./tool-policy.js";
+import type { SandboxBrowserContext, SandboxConfig } from "./types.js";
 
 async function waitForSandboxCdp(params: { cdpPort: number; timeoutMs: number }): Promise<boolean> {
   const deadline = Date.now() + Math.max(0, params.timeoutMs);
@@ -101,8 +103,15 @@ export async function ensureSandboxBrowser(params: {
   const slug = params.cfg.scope === "shared" ? "shared" : slugifySessionKey(params.scopeKey);
   const name = `${params.cfg.browser.containerPrefix}${slug}`;
   const containerName = name.slice(0, 63);
-  const state = await dockerContainerState(containerName);
-  if (!state.exists) {
+  let containerState = await dockerContainerState(containerName);
+  const mountFormatVersion = containerState.exists
+    ? await readContainerLabel(containerName, "openclaw.mountFormatVersion")
+    : null;
+  if (containerState.exists && mountFormatVersion !== String(SANDBOX_MOUNT_FORMAT_VERSION)) {
+    await execDocker(["rm", "-f", containerName], { allowFailure: true });
+    containerState = { exists: false, running: false };
+  }
+  if (!containerState.exists) {
     await ensureSandboxBrowserImage(params.cfg.browser.image ?? DEFAULT_SANDBOX_BROWSER_IMAGE);
     const args = buildSandboxCreateArgs({
       name: containerName,
@@ -110,16 +119,23 @@ export async function ensureSandboxBrowser(params: {
       scopeKey: params.scopeKey,
       labels: { "openclaw.sandboxBrowser": "1" },
     });
-    const mainMountSuffix =
-      params.cfg.workspaceAccess === "ro" && params.workspaceDir === params.agentWorkspaceDir
-        ? ":ro"
-        : "";
-    args.push("-v", `${params.workspaceDir}:${params.cfg.docker.workdir}${mainMountSuffix}`);
+    args.push(
+      "-v",
+      buildManagedBindMount({
+        hostPath: params.workspaceDir,
+        containerPath: params.cfg.docker.workdir,
+        readOnly:
+          params.cfg.workspaceAccess === "ro" && params.workspaceDir === params.agentWorkspaceDir,
+      }),
+    );
     if (params.cfg.workspaceAccess !== "none" && params.workspaceDir !== params.agentWorkspaceDir) {
-      const agentMountSuffix = params.cfg.workspaceAccess === "ro" ? ":ro" : "";
       args.push(
         "-v",
-        `${params.agentWorkspaceDir}:${SANDBOX_AGENT_WORKSPACE_MOUNT}${agentMountSuffix}`,
+        buildManagedBindMount({
+          hostPath: params.agentWorkspaceDir,
+          containerPath: SANDBOX_AGENT_WORKSPACE_MOUNT,
+          readOnly: params.cfg.workspaceAccess === "ro",
+        }),
       );
     }
     args.push("-p", `127.0.0.1::${params.cfg.browser.cdpPort}`);
@@ -134,7 +150,7 @@ export async function ensureSandboxBrowser(params: {
     args.push(params.cfg.browser.image);
     await execDocker(args);
     await execDocker(["start", containerName]);
-  } else if (!state.running) {
+  } else if (!containerState.running) {
     await execDocker(["start", containerName]);
   }
 
@@ -173,8 +189,8 @@ export async function ensureSandboxBrowser(params: {
 
     const onEnsureAttachTarget = params.cfg.browser.autoStart
       ? async () => {
-          const state = await dockerContainerState(containerName);
-          if (state.exists && !state.running) {
+          const currentState = await dockerContainerState(containerName);
+          if (currentState.exists && !currentState.running) {
             await execDocker(["start", containerName]);
           }
           const ok = await waitForSandboxCdp({

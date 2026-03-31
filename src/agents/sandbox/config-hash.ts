@@ -6,6 +6,7 @@ type SandboxHashInput = {
   workspaceAccess: SandboxWorkspaceAccess;
   workspaceDir: string;
   agentWorkspaceDir: string;
+  mountFormatVersion: number;
 };
 
 function isPrimitive(value: unknown): value is string | number | boolean | bigint | symbol | null {
